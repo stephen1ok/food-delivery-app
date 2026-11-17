@@ -32,7 +32,7 @@ class FoodOrderApp(QtWidgets.QMainWindow):
         self.setup_food_cards()
 
         # Total label: subtotal, delivery fee and total all show here
-        self.totallabel.setGeometry(46, 540, 300, 100)
+        # Position and size now come from Qt Designer (setGeometry removed)
         self.totallabel.setStyleSheet("font-size: 14px; font-weight: bold;")
         self.totallabel.raise_()
 
@@ -61,15 +61,12 @@ class FoodOrderApp(QtWidgets.QMainWindow):
                 if caption.text().strip() != name:
                     continue
 
-                c = caption.geometry()
-                for pic in self.findChildren(QtWidgets.QLabel):
-                    g = pic.geometry()
-                    is_above = 0 <= c.top() - g.bottom() < 40
-                    same_column = g.left() < c.right() and g.right() > c.left()
-                    if is_above and same_column:
-                        self.food_cards[name] = (pic, caption)
-                        self.card_order.append(name)
-                        self.slots.append((pic.pos(), caption.pos()))
+                # The picture + name are inside one vertical layout.
+                # The layout sits on a container widget, so we move/hide that.
+                card = caption.parentWidget()
+                self.food_cards[name] = card
+                self.card_order.append(name)
+                self.slots.append(card.pos())
 
     # SEARCH FOOD
     def search_food(self):
@@ -80,22 +77,17 @@ class FoodOrderApp(QtWidgets.QMainWindow):
             item = self.menuList.item(i)
             item.setHidden(search_text not in item.text().lower())
 
-        # 2. Hide all pictures and names first
+        # 2. Hide all cards first
         for name in self.card_order:
-            pic, caption = self.food_cards[name]
-            pic.hide()
-            caption.hide()
+            self.food_cards[name].hide()
 
         # 3. Move the matching ones into the first slots
         matches = [n for n in self.card_order if search_text in n.lower()]
 
         for index, name in enumerate(matches):
-            pic, caption = self.food_cards[name]
-            pic_pos, caption_pos = self.slots[index]
-            pic.move(pic_pos)
-            caption.move(caption_pos)
-            pic.show()
-            caption.show()
+            card = self.food_cards[name]
+            card.move(self.slots[index])
+            card.show()
 
     # ADD TO CART
     def add_to_cart(self):
