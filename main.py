@@ -1,5 +1,8 @@
+import os
 import sys
-from PyQt5.QtCore import QPoint, Qt, QTimer
+import json
+import shutil
+from PyQt5.QtCore import QPoint, QSize, Qt, QTimer
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QMessageBox, QSpinBox, QPushButton, QLabel,
@@ -9,6 +12,12 @@ from PyQt5.QtWidgets import (
 from PyQt5 import uic
 
 PER_ROW = 3
+
+# Where the saved menu changes and the new food pictures are kept
+# (next to this Python file)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_FILE = os.path.join(BASE_DIR, "menu_data.json")
+IMAGE_DIR = os.path.join(BASE_DIR, "food_images")
 
 
 class FoodOrderApp(QMainWindow):
@@ -33,7 +42,9 @@ class FoodOrderApp(QMainWindow):
         self.cart = {}
         self.orders = []
         self.new_picture_path = ""   # picture chosen in Settings
+        self.extra_foods = []        # foods added from Settings (saved to the file)
         self.card_widgets = []       # parts of each food card (filled later)
+        self.card_objs = []          # the grid item (layout or widget) of each card
         self.price_labels = []       # price label of each food (filled later)
 
         self.total_label = next(
@@ -134,10 +145,32 @@ class FoodOrderApp(QMainWindow):
 
         self.card_widgets = groups
         self.price_labels = [
-            next((w for w in g if isinstance(w, QLabel) and w.text().startswith("₦")),
+            next((w for w in g
+                  if isinstance(w, (QLabel, QLineEdit)) and w.text().startswith("₦")),
                  None)
             for g in groups
         ]
+
+        # Find which item of the grid holds each card.
+        # Search uses this to put the matching cards back from the top left.
+        self.card_objs = []
+        for button in self.add_buttons:
+            found = None
+            if self.menu_grid is not None:
+                for n in range(self.menu_grid.count()):
+                    item = self.menu_grid.itemAt(n)
+                    if item.widget() is not None:
+                        obj = item.widget()
+                        inside = [obj]
+                    elif item.layout() is not None:
+                        obj = item.layout()
+                        inside = self.layout_widgets(obj)
+                    else:
+                        continue
+                    if any(w is button or w.isAncestorOf(button) for w in inside):
+                        found = obj
+                        break
+            self.card_objs.append(found)
 
         # Show what was found, so mistakes are easy to see
         for i, group in enumerate(groups):
@@ -149,14 +182,90 @@ class FoodOrderApp(QMainWindow):
             print("Card", i + 1, name, "->", len(group), "parts:", parts)
             if len(group) < 5:
                 print("   Warning: this card has fewer than 5 parts")
+            if i < len(self.card_objs) and self.card_objs[i] is None:
+                print("   Warning: could not find this card in the grid")
+
+        # The cards are ready, so load what was saved last time
+        self.load_saved_data()
 
     def search_menu(self, text):
         text = text.strip().lower()
+
+        # 1. Work out which foods match, and show or hide their parts
+        matches = []
         for i, (name, price) in enumerate(self.menu):
             show = text in name.lower()      # empty text shows everything
             if i < len(self.card_widgets):
                 for widget in self.card_widgets[i]:
                     widget.setVisible(show)
+            if show:
+                matches.append(i)
+
+        # 2. Re-pack the grid so matching cards fill the spots from the top left
+        if self.menu_grid is None or not self.card_objs:
+            return
+
+        while self.menu_grid.count():        # take every card out of the grid
+            self.menu_grid.takeAt(0)
+
+        for position, i in enumerate(matches):   # put back only the matches
+            obj = self.card_objs[i] if i < len(self.card_objs) else None
+            if obj is None:
+                continue
+            row = position // PER_ROW
+            col = position % PER_ROW
+            if isinstance(obj, QLayout):
+                self.menu_grid.addLayout(obj, row, col)
+            else:
+                self.menu_grid.addWidget(obj, row, col)
+
+    # ---------- Saving and loading ----------
+    def save_data(self):
+        """Save all prices and the foods added from Settings into a file."""
+        data = {
+            "prices": {name: price for name, price in self.menu},
+            "extra_foods": self.extra_foods,
+        }
+        try:
+            with open(DATA_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except OSError as error:
+            print("Warning: could not save the menu:", error)
+
+    def load_saved_data(self):
+        """Load saved prices and added foods when the app starts."""
+        if not os.path.exists(DATA_FILE):
+            return
+        try:
+            with open(DATA_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as error:
+            print("Warning: could not read the saved menu:", error)
+            return
+
+        # 1. Saved prices for the foods from the design
+        prices = data.get("prices", {})
+        for i, (name, price) in enumerate(self.menu):
+            if name in prices:
+                self.menu[i][1] = prices[name]
+        # show the real price on every card (this also fixes a wrong label)
+        for i, label in enumerate(self.price_labels):
+            if label is not None and i < len(self.menu):
+                label.setText(f"₦{self.menu[i][1]:,}")
+
+        # 2. Foods that were added from Settings
+        for extra in data.get("extra_foods", []):
+            name = extra.get("name", "")
+            picture = extra.get("picture", "")
+            if not name:
+                continue
+            price = prices.get(name, 0)
+            picture_path = os.path.join(IMAGE_DIR, picture) if picture else ""
+            self.build_card(name, price, picture_path)
+            self.extra_foods.append({"name": name, "picture": picture})
+
+        if self.search_edit:
+            self.search_menu(self.search_edit.text())
 
     # ---------- Cart ----------
     def add_to_cart(self, index, spin):
@@ -287,6 +396,7 @@ class FoodOrderApp(QMainWindow):
         self.menu[index][1] = new_price
         if index < len(self.price_labels) and self.price_labels[index] is not None:
             self.price_labels[index].setText(f"₦{new_price:,}")
+        self.save_data()    # keep the new price for next time
         QMessageBox.information(
             self, "Settings", f"{self.menu[index][0]} is now ₦{new_price:,}."
         )
@@ -297,7 +407,96 @@ class FoodOrderApp(QMainWindow):
         )
         if file_path:
             self.new_picture_path = file_path
-            picture_label.setText("Picture: " + file_path.split("/")[-1])
+            picture_label.setText("Picture: " + os.path.basename(file_path))
+
+    def copy_style_from_first_card(self, name_label, price_label, spin, button):
+        """Make a new card look like the first card in the design."""
+        if not self.card_widgets:
+            return
+        first = self.card_widgets[0]
+        first_name = next((w for w in first
+                           if isinstance(w, (QLabel, QLineEdit))
+                           and w.text() == self.menu[0][0]), None)
+        first_price = self.price_labels[0] if self.price_labels else None
+        first_spin = next((w for w in first if isinstance(w, QSpinBox)), None)
+        first_button = next((w for w in first if isinstance(w, QPushButton)), None)
+
+        for new, old in [(name_label, first_name), (price_label, first_price),
+                         (spin, first_spin), (button, first_button)]:
+            if old is not None:
+                new.setStyleSheet(old.styleSheet())
+                new.setFont(old.font())
+
+    def first_picture_size(self):
+        """The size of the first card's picture, so new pictures match it."""
+        if self.card_widgets:
+            for w in self.card_widgets[0]:
+                if isinstance(w, QLabel) and w.pixmap() is not None \
+                        and not w.pixmap().isNull():
+                    return w.size()
+        return QSize(200, 150)
+
+    def build_card(self, name, price, picture_path):
+        """Add a food to the menu list and build its card in the grid."""
+        # 1. Save the food in the menu list
+        self.menu.append([name, price])
+        index = len(self.menu) - 1
+
+        # 2. Build the new card (same parts as the other cards)
+        card = QVBoxLayout()
+
+        # picture: same size as the other pictures, cropped to fill the box
+        size = self.first_picture_size()
+        picture = QLabel()
+        picture.setFixedSize(size)
+        picture.setAlignment(Qt.AlignCenter)
+        pixmap = QPixmap(picture_path) if picture_path else QPixmap()
+        if not pixmap.isNull():
+            pixmap = pixmap.scaled(
+                size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
+            )
+            x = (pixmap.width() - size.width()) // 2
+            y = (pixmap.height() - size.height()) // 2
+            picture.setPixmap(pixmap.copy(x, y, size.width(), size.height()))
+        else:
+            picture.setText("No picture")
+        card.addWidget(picture)
+
+        # Use a Line Edit (read only) if the first card uses Line Edits
+        use_edit = bool(self.price_labels) and isinstance(self.price_labels[0], QLineEdit)
+
+        def make_text_box(text):
+            if use_edit:
+                box = QLineEdit(text)
+                box.setReadOnly(True)
+                return box
+            return QLabel(text)
+
+        name_label = make_text_box(name)
+        card.addWidget(name_label)
+
+        price_label = make_text_box(f"₦{price:,}")
+        card.addWidget(price_label)
+        self.price_labels.append(price_label)
+
+        spin = QSpinBox()
+        card.addWidget(spin)
+
+        button = QPushButton("Add to Cart")
+        button.clicked.connect(lambda checked: self.add_to_cart(index, spin))
+        card.addWidget(button)
+
+        # copy the look of the first card onto the new card
+        self.copy_style_from_first_card(name_label, price_label, spin, button)
+
+        # 3. Put the card in the next free place in the grid
+        row = index // PER_ROW
+        col = index % PER_ROW
+        self.menu_grid.addLayout(card, row, col)
+
+        # 4. Let search know about the new card
+        self.card_widgets.append([picture, name_label, price_label, spin, button])
+        self.card_objs.append(card)
 
     def add_new_food(self, name, price, dialog):
         if not name:
@@ -311,49 +510,33 @@ class FoodOrderApp(QMainWindow):
                 self, "Add Food", "Could not find the menu grid in your design."
             )
             return
+        if any(name.lower() == item[0].lower() for item in self.menu):
+            QMessageBox.warning(self, "Add Food", f"{name} is already on the menu.")
+            return
 
-        # 1. Save the food in the menu list
-        self.menu.append([name, price])
-        index = len(self.menu) - 1
-
-        # 2. Build the new card (same parts as the other cards)
-        card = QVBoxLayout()
-
-        picture = QLabel()
-        picture.setMinimumSize(200, 150)
-        picture.setAlignment(Qt.AlignCenter)
+        # Copy the chosen picture into the food_images folder, so it is not lost
+        # if the original picture is moved or deleted
+        stored_picture = ""
+        picture_path = ""
         if self.new_picture_path:
-            pixmap = QPixmap(self.new_picture_path).scaled(
-                200, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation
-            )
-            picture.setPixmap(pixmap)
-        else:
-            picture.setText("No picture")
-        card.addWidget(picture)
+            try:
+                os.makedirs(IMAGE_DIR, exist_ok=True)
+                stored_picture = f"{len(self.menu)}_" + os.path.basename(
+                    self.new_picture_path
+                )
+                picture_path = os.path.join(IMAGE_DIR, stored_picture)
+                shutil.copy(self.new_picture_path, picture_path)
+            except OSError as error:
+                print("Warning: could not copy the picture:", error)
+                stored_picture = ""
+                picture_path = ""
 
-        name_label = QLabel(name)
-        name_label.setStyleSheet("font-weight: bold;")
-        card.addWidget(name_label)
+        self.build_card(name, price, picture_path)
 
-        price_label = QLabel(f"₦{price:,}")
-        price_label.setStyleSheet("font-weight: bold;")
-        card.addWidget(price_label)
-        self.price_labels.append(price_label)
+        # Remember this food, and save it to the file
+        self.extra_foods.append({"name": name, "picture": stored_picture})
+        self.save_data()
 
-        spin = QSpinBox()
-        card.addWidget(spin)
-
-        button = QPushButton("Add to Cart")
-        button.clicked.connect(lambda checked: self.add_to_cart(index, spin))
-        card.addWidget(button)
-
-        # 3. Put the card in the next free place in the grid
-        row = index // PER_ROW
-        col = index % PER_ROW
-        self.menu_grid.addLayout(card, row, col)
-
-        # 4. Let search know about the new card
-        self.card_widgets.append([picture, name_label, price_label, spin, button])
         if self.search_edit:
             self.search_menu(self.search_edit.text())
 

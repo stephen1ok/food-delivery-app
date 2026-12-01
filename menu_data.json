@@ -1,0 +1,21 @@
+{
+  "prices": {
+    "Jollof Rice": 2500,
+    "Fried Rice": 2500,
+    "Chicken & Chips": 3500,
+    "Shawarma": 3000,
+    "Pizza": 4000,
+    "Burger": 3500,
+    "Coca-Cola": 800,
+    "Egusi & Fufu": 2000,
+    "Amala & Ewedu": 2000,
+    "Suya": 1500,
+    "water bottle": 200
+  },
+  "extra_foods": [
+    {
+      "name": "water bottle",
+      "picture": "10_When purity meets precision_💧 _Every drop tells a….jpeg"
+    }
+  ]
+}
