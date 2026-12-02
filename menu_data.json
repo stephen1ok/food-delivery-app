@@ -10,12 +10,33 @@
     "Egusi & Fufu": 2000,
     "Amala & Ewedu": 2000,
     "Suya": 1500,
-    "water bottle": 200
+    "water bottle": 200,
+    "Chicken Pie": 1200,
+    "Chicken Breast": 5500,
+    "Peper Soup": 2200,
+    "Rice & Stew": 2300
   },
   "extra_foods": [
     {
       "name": "water bottle",
       "picture": "10_When purity meets precision_💧 _Every drop tells a….jpeg"
+    },
+    {
+      "name": "Chicken Pie",
+      "picture": "11_Chicken Pie Recipe (Chicken Hand Pies) -___.jpeg"
+    },
+    {
+      "name": "Chicken Breast",
+      "picture": "12_Healthy Honey BBQ Chicken Breast – High-Protein Dinner.jpeg"
+    },
+    {
+      "name": "Peper Soup",
+      "picture": "13_Assorted Nigerian pepper soup.jpeg"
+    },
+    {
+      "name": "Rice & Stew",
+      "picture": "14_637822365999281559.jpeg"
     }
-  ]
+  ],
+  "location": "Abuja"
 }

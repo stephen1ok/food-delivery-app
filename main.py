@@ -7,11 +7,18 @@ from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QMessageBox, QSpinBox, QPushButton, QLabel,
     QDialog, QVBoxLayout, QComboBox, QFileDialog, QLineEdit, QGridLayout,
-    QLayout
+    QLayout, QRadioButton, QListWidget
 )
 from PyQt5 import uic
 
 PER_ROW = 3
+
+# Restaurants in each city (add more cities and restaurants here)
+RESTAURANTS = {
+    "Abuja": ["Chicken Republic", "Street Bukka", "Item7 Go"],
+    "Lagos": ["Mr Biggs", "Sweet Sensation", "Domino's Pizza"],
+    "Port Harcourt": ["Kilimanjaro", "Tantalizers"],
+}
 
 # Where the saved menu changes and the new food pictures are kept
 # (next to this Python file)
@@ -39,8 +46,12 @@ class FoodOrderApp(QMainWindow):
             ["Suya",            1500],
         ]
 
+        self.cities = ["Abuja", "Lagos", "Port Harcourt", "Ibadan", "Kano", "Enugu"]
+        self.location = "Abuja"      # chosen in Profile (saved to the file)
+
         self.cart = {}
         self.orders = []
+        self.selected_restaurant = ""   # restaurant chosen in Near By Restaurants
         self.new_picture_path = ""   # picture chosen in Settings
         self.extra_foods = []        # foods added from Settings (saved to the file)
         self.card_widgets = []       # parts of each food card (filled later)
@@ -93,9 +104,32 @@ class FoodOrderApp(QMainWindow):
 
         self.removeButton.clicked.connect(self.remove_from_cart)
         self.clear_cartButton.clicked.connect(self.clear_cart)
-        self.pushButton.clicked.connect(self.place_order)      # Place Order
+        self.pushButton.clicked.connect(self.open_checkout)    # Place Order
         self.pushButton_2.clicked.connect(self.show_orders)    # My Orders
         self.pushButton_6.clicked.connect(self.open_settings)  # Settings
+
+        # Profile button: found by its text, so you don't need its object name.
+        # (If your button says something else, change "profile" below.)
+        profile_button = next(
+            (b for b in self.findChildren(QPushButton)
+             if "profile" in b.text().lower()),
+            None,
+        )
+        if profile_button:
+            profile_button.clicked.connect(self.open_profile)
+        else:
+            print("Warning: could not find a button with 'Profile' in its text")
+
+        # Near By Restaurants button: found by its text
+        nearby_button = next(
+            (b for b in self.findChildren(QPushButton)
+             if "near" in b.text().lower()),
+            None,
+        )
+        if nearby_button:
+            nearby_button.clicked.connect(self.choose_restaurant)
+        else:
+            print("Warning: could not find a button with 'Near' in its text")
 
         self.refresh_cart()
 
@@ -225,6 +259,7 @@ class FoodOrderApp(QMainWindow):
         data = {
             "prices": {name: price for name, price in self.menu},
             "extra_foods": self.extra_foods,
+            "location": self.location,
         }
         try:
             with open(DATA_FILE, "w", encoding="utf-8") as f:
@@ -242,6 +277,9 @@ class FoodOrderApp(QMainWindow):
         except (OSError, ValueError) as error:
             print("Warning: could not read the saved menu:", error)
             return
+
+        # 0. Saved location
+        self.location = data.get("location", self.location)
 
         # 1. Saved prices for the foods from the design
         prices = data.get("prices", {})
@@ -305,6 +343,89 @@ class FoodOrderApp(QMainWindow):
         if self.total_label:
             self.total_label.setText(f"Total: ₦{self.total():,}")
 
+    # ---------- Near By Restaurants ----------
+    def choose_restaurant(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Choose a restaurant")
+        layout = QVBoxLayout(dialog)
+
+        layout.addWidget(QLabel("Your location:"))
+        city_box = QComboBox()
+        city_box.addItems(RESTAURANTS.keys())
+        layout.addWidget(city_box)
+
+        layout.addWidget(QLabel("Restaurants near you:"))
+        restaurant_list = QListWidget()
+        layout.addWidget(restaurant_list)
+
+        def show_restaurants():
+            restaurant_list.clear()
+            restaurant_list.addItems(RESTAURANTS[city_box.currentText()])
+
+        city_box.currentIndexChanged.connect(show_restaurants)
+        show_restaurants()
+
+        def select():
+            item = restaurant_list.currentItem()
+            if item is None:
+                QMessageBox.information(dialog, "Restaurant", "Select a restaurant first.")
+                return
+            self.selected_restaurant = item.text()
+            self.setWindowTitle("Ordering from " + self.selected_restaurant)
+            dialog.accept()
+
+        select_button = QPushButton("Select")
+        select_button.clicked.connect(select)
+        layout.addWidget(select_button)
+
+        dialog.exec_()
+
+    # ---------- Checkout ----------
+    def open_checkout(self):
+        if not self.cart:
+            QMessageBox.warning(self, "Order", "Your cart is empty.")
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Checkout")
+        layout = QVBoxLayout(dialog)
+
+        layout.addWidget(QLabel("ITEM DETAILS"))
+        for name, item in self.cart.items():
+            line_total = item["price"] * item["qty"]
+            layout.addWidget(QLabel(f"{name} x{item['qty']}  -  ₦{line_total:,}"))
+
+        layout.addWidget(QLabel(""))
+        layout.addWidget(QLabel("SHIPPING METHOD"))
+        delivery_radio = QRadioButton("Delivery: ₦500")
+        pickup_radio = QRadioButton("Pickup: FREE")
+        delivery_radio.setChecked(True)
+        layout.addWidget(delivery_radio)
+        layout.addWidget(pickup_radio)
+
+        layout.addWidget(QLabel(""))
+        subtotal_label = QLabel()
+        fee_label = QLabel()
+        order_total_label = QLabel()
+        layout.addWidget(subtotal_label)
+        layout.addWidget(fee_label)
+        layout.addWidget(order_total_label)
+
+        def update_totals():
+            fee = 500 if delivery_radio.isChecked() else 0
+            subtotal_label.setText(f"Subtotal: ₦{self.total():,}")
+            fee_label.setText("Shipping: FREE" if fee == 0 else f"Shipping: ₦{fee:,}")
+            order_total_label.setText(f"Order total: ₦{self.total() + fee:,}")
+
+        delivery_radio.toggled.connect(update_totals)
+        update_totals()
+
+        submit_button = QPushButton("Submit order")
+        submit_button.clicked.connect(lambda: (dialog.accept(), self.place_order()))
+        layout.addWidget(submit_button)
+
+        dialog.exec_()
+
     # ---------- Orders ----------
     def place_order(self):
         if not self.cart:
@@ -326,6 +447,34 @@ class FoodOrderApp(QMainWindow):
             text += f"Order {number}: {', '.join(order['items'])}\n"
             text += f"   Total: ₦{order['total']:,}\n\n"
         QMessageBox.information(self, "My Orders", text)
+
+    # ---------- Profile ----------
+    def open_profile(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Profile")
+        layout = QVBoxLayout(dialog)
+
+        layout.addWidget(QLabel("PROFILE"))
+        layout.addWidget(QLabel("Choose your location:"))
+
+        city_box = QComboBox()
+        city_box.addItems(self.cities)
+        city_box.setCurrentText(self.location)   # show the saved city
+        layout.addWidget(city_box)
+
+        current_label = QLabel(f"Current location: {self.location}")
+        layout.addWidget(current_label)
+
+        def save_location():
+            self.location = city_box.currentText()
+            self.save_data()
+            current_label.setText(f"Current location: {self.location}")
+
+        save_button = QPushButton("Save Location")
+        save_button.clicked.connect(save_location)
+        layout.addWidget(save_button)
+
+        dialog.exec_()
 
     # ---------- Settings ----------
     def open_settings(self):
